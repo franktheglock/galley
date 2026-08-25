@@ -688,4 +688,6 @@ async def api_ocr(
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("app:app", host="127.0.0.1", port=8765, reload=True)
+    host = os.environ.get("PDF2MD_HOST", "0.0.0.0")
+    port = int(os.environ.get("PDF2MD_PORT", "8765"))
+    uvicorn.run("app:app", host=host, port=port, reload=True)

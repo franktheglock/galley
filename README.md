@@ -15,6 +15,10 @@ python app.py
 
 Open http://127.0.0.1:8765
 
+By default the server listens on `0.0.0.0` so other devices on your LAN can reach it (UI and API) at `http://<your-ip>:8765`. To restrict it to this machine only, set `PDF2MD_HOST=127.0.0.1`.
+
+> **Note:** there is no authentication. Only expose it on networks you trust — anyone who can reach the port can run conversions and use the configured API keys / base URL.
+
 ## Benchmark — 100 pages of OCR on an RTX 2060 6 GB:
 
 | Model | Time |

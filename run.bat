@@ -17,5 +17,5 @@ set PDF2MD_MODEL=Qwen3.5-2B
 set PDF2MD_CONCURRENCY=2
 
 start "" "http://127.0.0.1:8765"
-python -m uvicorn app:app --host 127.0.0.1 --port 8765
+python -m uvicorn app:app --host 0.0.0.0 --port 8765
 endlocal
