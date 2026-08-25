@@ -43,3 +43,12 @@ GGUF quants for llama.cpp servers: [450M](https://huggingface.co/LiquidAI/LFM2.5
 ## Speed
 
 Five letter pages at 144 DPI, JPEGs capped at 1600px on the long edge, five concurrent requests. Wall clock is dominated by the VLM, not rendering. On a LAN 4B–9B VLMs this should land under 30 seconds if the server can take concurrent vision requests.
+
+Benchmark — 100 pages of OCR on a Gigabyte RTX 2060 6 GB:
+
+| Model | Time |
+| --- | --- |
+| LFM2.5-VL-3B | 305 s |
+| LFM2.5-VL-1.6B | 176 s |
+
+Smaller models are faster but less accurate. Information-dense PDFs (small fonts, multi-column layouts, complex tables) are noticeably harder for small models to OCR — if output quality matters more than speed, use the largest model your VRAM allows.
