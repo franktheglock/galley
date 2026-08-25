@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator, Literal
 
 import httpx
 import pypdfium2 as pdfium
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     concurrency: int = 2
     dpi: int = 144
     jpeg_quality: int = 82
+    # API quality tiers: which server-side model each maps to
+    fast_model: str = "lfm2.5-vl-1.6b"
+    high_quality_model: str = "lfm2.5-vl-3b"
+    fast_dpi: int = 144
+    high_quality_dpi: int = 200
 
 
 settings = Settings()
@@ -392,6 +397,108 @@ def sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
+async def run_pipeline(
+    pdf_bytes: bytes,
+    opts: JobOptions,
+    emit: Any | None = None,
+) -> dict[str, Any]:
+    """Render pages, transcribe each with the VLM, heal, return the Markdown.
+
+    `emit(event, payload)` is called for progress (page-start/page-done/...).
+    Pass None to run silently (JSON API).
+    """
+    t0 = time.perf_counter()
+
+    async def _emit(event: str, payload: dict[str, Any]) -> None:
+        if emit is not None:
+            await emit(event, payload)
+
+    await _emit("status", {"stage": "render", "message": "Rasterizing pages"})
+    jpegs = await asyncio.to_thread(render_pages, pdf_bytes, opts.dpi, opts.jpeg_quality)
+    total = len(jpegs)
+    await _emit(
+        "pages",
+        {
+            "total": total,
+            "thumbs": [base64.b64encode(j).decode("ascii") for j in jpegs],
+            "bytes": sum(len(j) for j in jpegs),
+            "render_ms": int((time.perf_counter() - t0) * 1000),
+        },
+    )
+
+    url, headers = _endpoint(opts)
+    sem = asyncio.Semaphore(opts.concurrency)
+    results: list[str | None] = [None] * total
+    errors: list[str] = []
+
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(180.0, connect=15.0),
+        trust_env=False,
+    ) as client:
+
+        async def one(i: int, jpeg: bytes) -> None:
+            async with sem:
+                yield_t = time.perf_counter()
+                await _emit("page-start", {"index": i, "page": i + 1})
+                try:
+                    async def on_delta(chunk: str, idx: int = i) -> None:
+                        await _emit("page-delta", {"index": idx, "page": idx + 1, "text": chunk})
+
+                    text = await transcribe_page(
+                        client, url, headers, opts.model, jpeg, i + 1, total,
+                        on_delta=on_delta if emit is not None else None,
+                    )
+                    results[i] = text
+                    await _emit(
+                        "page-done",
+                        {
+                            "index": i,
+                            "page": i + 1,
+                            "markdown": text,
+                            "ms": int((time.perf_counter() - yield_t) * 1000),
+                        },
+                    )
+                except Exception as e:  # noqa: BLE001
+                    msg = str(e)
+                    errors.append(f"Page {i + 1}: {msg}")
+                    results[i] = f"<!-- failed page {i + 1}: {msg} -->"
+                    await _emit("page-error", {"index": i, "page": i + 1, "message": msg})
+
+        await asyncio.gather(*(one(i, j) for i, j in enumerate(jpegs)))
+
+    body = "\n\n".join(p or "" for p in results).strip() + "\n"
+    body = heal_markdown(body)
+
+    if opts.heal and body.strip():
+        await _emit("heal-start", {"message": "Healing Markdown", "markdown": body})
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(180.0, connect=15.0),
+                trust_env=False,
+            ) as heal_client:
+                async def pump_heal(chunk: str) -> None:
+                    await _emit("heal-delta", {"text": chunk})
+
+                repaired = await complete_text(
+                    heal_client, url, headers, opts.model, HEAL_SYSTEM,
+                    "Repair this Markdown. Output the full document only.\n\n" + body,
+                    on_delta=pump_heal if emit is not None else None,
+                )
+            if repaired and len(repaired) >= int(len(body) * 0.55):
+                body = heal_markdown(repaired)
+            await _emit("heal-done", {"markdown": body})
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"Heal: {e}")
+            await _emit("heal-done", {"markdown": body, "skipped": str(e)})
+
+    return {
+        "markdown": body,
+        "elapsed_ms": int((time.perf_counter() - t0) * 1000),
+        "pages": total,
+        "errors": errors,
+    }
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index() -> HTMLResponse:
     with open("static/index.html", encoding="utf-8") as f:
@@ -479,153 +586,103 @@ async def convert(
     pdf_bytes = await file.read()
     if len(pdf_bytes) > 80 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="PDF is larger than 80 MB.")
+    stem = os.path.splitext(file.filename or "document")[0]
 
     async def events() -> AsyncIterator[str]:
-        t0 = time.perf_counter()
-        yield sse("status", {"stage": "render", "message": "Rasterizing pages"})
-        try:
-            jpegs = await asyncio.to_thread(render_pages, pdf_bytes, opts.dpi, opts.jpeg_quality)
-        except Exception as e:
-            yield sse("error", {"message": f"Could not render PDF: {e}"})
-            return
-        total = len(jpegs)
-        thumbs = [base64.b64encode(j).decode("ascii") for j in jpegs]
-        yield sse(
-            "pages",
-            {
-                "total": total,
-                "thumbs": thumbs,
-                "bytes": sum(len(j) for j in jpegs),
-                "render_ms": int((time.perf_counter() - t0) * 1000),
-            },
-        )
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
 
-        url, headers = _endpoint(opts)
-        sem = asyncio.Semaphore(opts.concurrency)
-        results: list[str | None] = [None] * total
-        errors: list[str] = []
+        async def emit(event: str, payload: dict[str, Any]) -> None:
+            await queue.put(sse(event, payload))
 
-        async def one(i: int, jpeg: bytes) -> None:
-            async with sem:
-                yield_t = time.perf_counter()
-                # progress is emitted from gather via callback pattern — use queue
-                await queue.put(("page-start", {"index": i, "page": i + 1}))
-                try:
-                    async def on_delta(chunk: str, idx: int = i) -> None:
-                        await queue.put(("page-delta", {"index": idx, "page": idx + 1, "text": chunk}))
-
-                    text = await transcribe_page(
-                        client,
-                        url,
-                        headers,
-                        opts.model,
-                        jpeg,
-                        i + 1,
-                        total,
-                        on_delta=on_delta,
-                    )
-                    results[i] = text
-                    await queue.put(
-                        (
-                            "page-done",
-                            {
-                                "index": i,
-                                "page": i + 1,
-                                "markdown": text,
-                                "ms": int((time.perf_counter() - yield_t) * 1000),
-                            },
-                        )
-                    )
-                except Exception as e:  # noqa: BLE001
-                    msg = str(e)
-                    errors.append(f"Page {i + 1}: {msg}")
-                    results[i] = f"<!-- failed page {i + 1}: {msg} -->"
-                    await queue.put(("page-error", {"index": i, "page": i + 1, "message": msg}))
-
-        queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
-
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(180.0, connect=15.0),
-            trust_env=False,
-        ) as client:
-            tasks = [asyncio.create_task(one(i, j)) for i, j in enumerate(jpegs)]
-
-            async def wait_all() -> None:
-                await asyncio.gather(*tasks)
+        async def run() -> None:
+            try:
+                result = await run_pipeline(pdf_bytes, opts, emit=emit)
+            except Exception as e:  # noqa: BLE001
+                await queue.put(sse("error", {"message": f"Could not render PDF: {e}"}))
+            else:
+                await queue.put(sse("complete", {**result, "filename": f"{stem}.md"}))
+            finally:
                 await queue.put(None)
 
-            waiter = asyncio.create_task(wait_all())
-            while True:
-                item = await queue.get()
-                if item is None:
-                    break
-                ev, payload = item
-                yield sse(ev, payload)
-            await waiter
-
-        body = "\n\n".join(p or "" for p in results).strip() + "\n"
-        body = heal_markdown(body)
-        if opts.heal and body.strip():
-            yield sse("heal-start", {"message": "Healing Markdown", "markdown": body})
-            hq: asyncio.Queue[str | None] = asyncio.Queue()
-            box: dict[str, Any] = {}
-
-            async def pump_heal(chunk: str) -> None:
-                await hq.put(chunk)
-
-            async def run_heal() -> None:
-                try:
-                    async with httpx.AsyncClient(
-                        timeout=httpx.Timeout(180.0, connect=15.0),
-                        trust_env=False,
-                    ) as heal_client:
-                        box["text"] = await complete_text(
-                            heal_client,
-                            url,
-                            headers,
-                            opts.model,
-                            HEAL_SYSTEM,
-                            "Repair this Markdown. Output the full document only.\n\n" + body,
-                            on_delta=pump_heal,
-                        )
-                except Exception as e:  # noqa: BLE001
-                    box["err"] = e
-                finally:
-                    await hq.put(None)
-
-            task = asyncio.create_task(run_heal())
-            while True:
-                item = await hq.get()
-                if item is None:
-                    break
-                yield sse("heal-delta", {"text": item})
-            await task
-            if isinstance(box.get("err"), Exception):
-                errors.append(f"Heal: {box['err']}")
-                yield sse("heal-done", {"markdown": body, "skipped": str(box["err"])})
-            else:
-                repaired = str(box.get("text") or "")
-                if repaired and len(repaired) >= int(len(body) * 0.55):
-                    body = heal_markdown(repaired)
-                yield sse("heal-done", {"markdown": body})
-
-        stem = os.path.splitext(file.filename or "document")[0]
-        yield sse(
-            "complete",
-            {
-                "markdown": body,
-                "filename": f"{stem}.md",
-                "elapsed_ms": int((time.perf_counter() - t0) * 1000),
-                "pages": total,
-                "errors": errors,
-            },
-        )
+        task = asyncio.create_task(run())
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            yield item
+        await task
 
     return StreamingResponse(
         events(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+# ---------------------------------------------------------------------------
+# Simple JSON API
+# ---------------------------------------------------------------------------
+
+QUALITY_TIERS: dict[str, dict[str, Any]] = {
+    "fast": {"model": settings.fast_model, "dpi": settings.fast_dpi},
+    "high": {"model": settings.high_quality_model, "dpi": settings.high_quality_dpi},
+}
+
+
+@app.get("/api/v1/quality")
+async def api_quality() -> dict[str, Any]:
+    return {
+        tier: {"model": cfg["model"], "dpi": cfg["dpi"]}
+        for tier, cfg in QUALITY_TIERS.items()
+    }
+
+
+@app.post("/api/v1/ocr")
+async def api_ocr(
+    request: Request,
+    file: UploadFile = File(...),
+    quality: Literal["fast", "high"] = Form("fast"),
+    heal: bool = Form(True),
+) -> dict[str, Any]:
+    """OCR a PDF to Markdown. `quality` selects the server-configured model tier."""
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Upload a PDF.")
+    pdf_bytes = await file.read()
+    if len(pdf_bytes) > 80 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="PDF is larger than 80 MB.")
+
+    # Bearer token overrides the configured key (e.g. for OpenRouter).
+    api_key = settings.api_key
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        api_key = auth.split(None, 1)[1].strip()
+    if settings.provider == "openrouter" and not api_key:
+        raise HTTPException(status_code=400, detail="OpenRouter needs an API key.")
+
+    tier = QUALITY_TIERS[quality]
+    opts = JobOptions(
+        provider=settings.provider,
+        base_url=settings.base_url,
+        model=tier["model"],
+        api_key=api_key,
+        concurrency=settings.concurrency,
+        dpi=tier["dpi"],
+        jpeg_quality=settings.jpeg_quality,
+        heal=heal,
+    )
+    try:
+        result = await run_pipeline(pdf_bytes, opts, emit=None)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=422, detail=f"Could not process PDF: {e}") from e
+
+    return {
+        "markdown": result["markdown"],
+        "quality": quality,
+        "model": tier["model"],
+        "pages": result["pages"],
+        "elapsed_ms": result["elapsed_ms"],
+        "errors": result["errors"],
+    }
 
 
 if __name__ == "__main__":

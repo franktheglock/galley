@@ -27,6 +27,43 @@ Open http://127.0.0.1:8765
 
 Defaults can also come from environment variables (`PDF2MD_*`, see `.env.example`).
 
+## API
+
+Galley also exposes a simple JSON API for scripted OCR. Send a PDF and a quality tier; the server maps each tier to a model you configure.
+
+```bash
+curl -X POST http://127.0.0.1:8765/api/v1/ocr \
+  -F "file=@document.pdf" \
+  -F "quality=fast"        # or "high"
+```
+
+Response:
+
+```json
+{
+  "markdown": "# ...",
+  "quality": "fast",
+  "model": "lfm2.5-vl-1.6b",
+  "pages": 100,
+  "elapsed_ms": 176000,
+  "errors": []
+}
+```
+
+The `fast` / `high` tiers map to models via env vars — set them to whatever your server exposes:
+
+```bash
+PDF2MD_FAST_MODEL=lfm2.5-vl-1.6b          # default
+PDF2MD_HIGH_QUALITY_MODEL=lfm2.5-vl-3b    # default
+PDF2MD_FAST_DPI=144                       # default
+PDF2MD_HIGH_QUALITY_DPI=200               # default
+```
+
+- `GET /api/v1/quality` returns the current tier → model mapping.
+- Optional `-F "heal=false"` skips the Markdown-repair pass.
+- Optional `Authorization: Bearer <key>` header overrides the configured API key (useful for OpenRouter).
+- Interactive docs at `/docs` (Swagger UI).
+
 ## Recommended models
 
 | Hardware | Model |
