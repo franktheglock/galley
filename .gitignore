@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+sample_bad.md
+fal-images/

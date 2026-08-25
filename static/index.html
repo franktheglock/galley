@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Galley — PDF to Markdown</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/app.css?v=9" />
+</head>
+<body>
+  <div class="desk">
+    <header class="mast">
+      <h1 class="wordmark"><span>pdf &rarr; markdown</span>Galley</h1>
+      <p>Each page is rasterized and read by a vision model. Point it at a local server or OpenRouter.</p>
+    </header>
+
+    <div class="layout">
+      <aside class="card source">
+        <h2>Source</h2>
+        <div class="pad">
+          <div class="fields">
+            <div class="drop" id="drop" tabindex="0">
+              <div>
+                <strong>Drop a PDF</strong>
+                <small>or click to choose a file</small>
+              </div>
+            </div>
+            <input type="file" id="file" accept="application/pdf" hidden />
+            <div class="filechip" id="filechip">No file loaded</div>
+
+            <p class="kicker">Connection</p>
+            <label>Endpoint</label>
+            <div class="seg" role="group">
+              <button type="button" id="p-local" aria-pressed="true">Local VLM</button>
+              <button type="button" id="p-or" aria-pressed="false">OpenRouter</button>
+            </div>
+            <label for="base">Base URL</label>
+            <input id="base" placeholder="http://192.168.1.10:8080/v1" />
+            <label for="model">Model <button type="button" id="reload-models" class="linkish">Reload</button></label>
+            <select id="model">
+              <option value="Qwen3.5-2B">Qwen3.5-2B</option>
+            </select>
+            <label for="key">API key</label>
+            <input id="key" type="password" name="galley-api-key" autocomplete="off" spellcheck="false" placeholder="optional for most local servers" />
+            <div class="row">
+              <div>
+                <label for="conc">Parallel pages</label>
+                <input id="conc" type="number" min="1" max="16" value="5" />
+              </div>
+              <div>
+                <label for="dpi">Render DPI</label>
+                <input id="dpi" type="number" min="72" max="300" value="144" />
+              </div>
+            </div>
+            <label class="toggle" for="heal">
+              <input id="heal" type="checkbox" checked />
+              Heal Markdown
+            </label>
+          </div>
+          <div class="actions">
+            <button class="go" id="go" disabled>Convert to Markdown</button>
+            <div class="meter">
+              <span id="clock">0.0s</span>
+              <span id="stat">idle</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <section class="card proof">
+        <h2>Output</h2>
+        <div class="film" id="film"><div class="page" style="opacity:.35"></div></div>
+        <div class="stage" data-view="preview" id="stage">
+          <header class="proof-bar">
+            <span class="proof-actions">
+              <button type="button" id="copy">Copy</button>
+              <button type="button" id="dl">Download</button>
+            </span>
+            <div class="seg view-seg" role="group" aria-label="View">
+              <button type="button" id="v-preview" aria-pressed="true">Preview</button>
+              <button type="button" id="v-raw" aria-pressed="false">Raw</button>
+            </div>
+          </header>
+          <div class="proof-scroll" id="proof-scroll">
+            <pre id="md"></pre>
+            <div class="mdview" id="preview"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="/static/app.js?v=9"></script>
+</body>
+</html>
