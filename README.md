@@ -20,7 +20,7 @@ Open http://127.0.0.1:8765
 | Field | Local example | OpenRouter |
 | --- | --- | --- |
 | Base URL | `http://192.168.x.x:8080/v1` | set automatically |
-| Model | whatever your server exposes (`qwen2.5-vl`, …) | e.g. `qwen/qwen2.5-vl-32b-instruct` |
+| Model | whatever your server exposes (`lfm2.5-vl-3b`, …) | e.g. `lfm2.5-vl-3b` |
 | API key | optional | required |
 | Parallel pages | match GPU capacity (start at 4–5) | 4–8 |
 | DPI | 144 is usually enough | 144 |
@@ -29,4 +29,4 @@ Defaults can also come from environment variables (`PDF2MD_*`, see `.env.example
 
 ## Speed
 
-Five letter pages at 144 DPI, JPEGs capped at 1600px on the long edge, five concurrent requests. Wall clock is dominated by the VLM, not rendering. On a LAN 4B–7B VLMs this should land under 30 seconds if the server can take concurrent vision requests.
+Five letter pages at 144 DPI, JPEGs capped at 1600px on the long edge, five concurrent requests. Wall clock is dominated by the VLM, not rendering. On a LAN 4B–9B VLMs this should land under 30 seconds if the server can take concurrent vision requests.
