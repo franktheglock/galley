@@ -44,7 +44,7 @@ GGUF quants for llama.cpp servers: [450M](https://huggingface.co/LiquidAI/LFM2.5
 
 Five letter pages at 144 DPI, JPEGs capped at 1600px on the long edge, five concurrent requests. Wall clock is dominated by the VLM, not rendering. On a LAN 4B–9B VLMs this should land under 30 seconds if the server can take concurrent vision requests.
 
-Benchmark — 100 pages of OCR on a Gigabyte RTX 2060 6 GB:
+## Benchmark — 100 pages of OCR on an RTX 2060 6 GB:
 
 | Model | Time |
 | --- | --- |
