@@ -20,7 +20,7 @@ Open http://127.0.0.1:8765
 | Field | Local example | OpenRouter |
 | --- | --- | --- |
 | Base URL | `http://192.168.x.x:8080/v1` | set automatically |
-| Model | whatever your server exposes (`lfm2.5-vl-3b`, …) | e.g. `lfm2.5-vl-3b` |
+| Model | whatever your server exposes (`lfm2.5-vl-3b`, …) | e.g. `deepseek/deepseek-v4-flash-vision-exp` |
 | API key | optional | required |
 | Parallel pages | match GPU capacity (start at 4–5) | 4–8 |
 | DPI | 144 is usually enough | 144 |
