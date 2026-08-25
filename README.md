@@ -76,6 +76,7 @@ PDF2MD_HIGH_QUALITY_DPI=200               # default
 - Optional `-F "heal=false"` skips the Markdown-repair pass.
 - Optional `Authorization: Bearer <key>` header overrides the configured API key (useful for OpenRouter).
 - Interactive docs at `/docs` (Swagger UI).
+- **Limit:** uploads are capped at 80 MB. The whole PDF is held in memory on the server while it's rasterized, so very large files are rejected with `413`.
 
 ## Recommended models
 
