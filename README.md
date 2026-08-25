@@ -27,6 +27,19 @@ Open http://127.0.0.1:8765
 
 Defaults can also come from environment variables (`PDF2MD_*`, see `.env.example`).
 
+## Recommended models
+
+| Hardware | Model |
+| --- | --- |
+| CPU + 4 GB RAM | [LiquidAI/LFM2.5-VL-450M](https://huggingface.co/LiquidAI/LFM2.5-VL-450M) |
+| CPU + 8 GB RAM | [LiquidAI/LFM2.5-VL-1.6B](https://huggingface.co/LiquidAI/LFM2.5-VL-1.6B) |
+| 4 GB GPU | [LiquidAI/LFM2.5-VL-1.6B](https://huggingface.co/LiquidAI/LFM2.5-VL-1.6B) |
+| 6 GB GPU | [LiquidAI/LFM2.5-VL-3B](https://huggingface.co/LiquidAI/LFM2.5-VL-3B) or [Qwen/Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B) |
+| 12 GB GPU | [google/gemma-4-12B-it](https://huggingface.co/google/gemma-4-12B-it) |
+| 24 GB GPU | [google/gemma-4-26B-A4B](https://huggingface.co/google/gemma-4-26B-A4B) |
+
+GGUF quants for llama.cpp servers: [450M](https://huggingface.co/LiquidAI/LFM2.5-VL-450M-GGUF) · [1.6B](https://huggingface.co/LiquidAI/LFM2.5-VL-1.6B-GGUF) · [3B](https://huggingface.co/LiquidAI/LFM2.5-VL-3B-GGUF)
+
 ## Speed
 
 Five letter pages at 144 DPI, JPEGs capped at 1600px on the long edge, five concurrent requests. Wall clock is dominated by the VLM, not rendering. On a LAN 4B–9B VLMs this should land under 30 seconds if the server can take concurrent vision requests.
